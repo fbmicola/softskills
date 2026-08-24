@@ -151,6 +151,110 @@ export async function setPromotes(
   return (result.rowCount ?? 0) > 0;
 }
 
+export type BulkRemoveResult = { ok: true } | { ok: false; reason: "students-not-in-group" };
+
+/**
+ * Hard-deletes the given students, scoped to `groupId` in the same statement
+ * (rather than a pre-check + delete): `DELETE ... WHERE id = ANY(...) AND
+ * group_id = ...`. Their owned data (grades, snapshot_grades, photo bytes)
+ * cascades away via the existing `ON DELETE CASCADE` / same-row columns —
+ * one set-based statement instead of a loop over the single-row delete.
+ * Wrapped in an explicit transaction for symmetry with `moveStudents` and so
+ * a future extra step can't accidentally split it unprotected. If the
+ * deleted row count doesn't match the requested count, some id didn't belong
+ * to the group: rolls back and reports the mismatch instead of partially
+ * deleting.
+ */
+export async function bulkRemove(
+  groupId: string,
+  studentIds: string[],
+): Promise<BulkRemoveResult> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const deleted = await client.query(
+      "DELETE FROM students WHERE id = ANY($1::uuid[]) AND group_id = $2",
+      [studentIds, groupId],
+    );
+    if (deleted.rowCount !== studentIds.length) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "students-not-in-group" };
+    }
+
+    await client.query("COMMIT");
+    return { ok: true };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export type MoveStudentsResult =
+  | { ok: true }
+  | { ok: false; reason: "students-not-in-origin" }
+  | { ok: false; reason: "destination-not-found" };
+
+/**
+ * Moves the given students from the origin group to the destination group,
+ * transactionally (all-or-nothing): re-checks every student still belongs to
+ * the origin group and the destination group still exists (both inside the
+ * transaction, `FOR UPDATE` on the students to guard against a concurrent
+ * move of the same rows), deletes their grades, deletes their snapshot_grades
+ * rows scoped to the origin group's snapshots only, then updates group_id and
+ * resets promotes. Returns a typed failure reason instead of throwing so the
+ * service can turn it into the right domain error.
+ */
+export async function moveStudents(
+  originGroupId: string,
+  studentIds: string[],
+  destinationGroupId: string,
+): Promise<MoveStudentsResult> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+
+    const owned = await client.query(
+      `SELECT id FROM students WHERE group_id = $1 AND id = ANY($2::uuid[]) FOR UPDATE`,
+      [originGroupId, studentIds],
+    );
+    if (owned.rowCount !== studentIds.length) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "students-not-in-origin" };
+    }
+
+    const destination = await client.query("SELECT id FROM groups WHERE id = $1", [
+      destinationGroupId,
+    ]);
+    if (destination.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return { ok: false, reason: "destination-not-found" };
+    }
+
+    await client.query(
+      `DELETE FROM snapshot_grades
+       WHERE student_id = ANY($1::uuid[])
+         AND snapshot_id IN (SELECT id FROM group_snapshots WHERE group_id = $2)`,
+      [studentIds, originGroupId],
+    );
+    await client.query("DELETE FROM grades WHERE student_id = ANY($1::uuid[])", [studentIds]);
+    await client.query(
+      `UPDATE students SET group_id = $1, promotes = false WHERE id = ANY($2::uuid[])`,
+      [destinationGroupId, studentIds],
+    );
+
+    await client.query("COMMIT");
+    return { ok: true };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function getPhoto(groupId: string, studentId: string): Promise<StudentPhoto | null> {
   const result = await pool.query<{ photo: Buffer | null; photo_mime: string | null }>(
     "SELECT photo, photo_mime FROM students WHERE id = $1 AND group_id = $2",

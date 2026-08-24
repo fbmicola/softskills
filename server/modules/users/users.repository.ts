@@ -149,3 +149,27 @@ export async function clearPasswordHash(id: string): Promise<void> {
 export async function deleteUser(id: string): Promise<void> {
   await pool.query("DELETE FROM users WHERE id = $1", [id]);
 }
+
+/**
+ * Deletes exactly the given users (already filtered by the caller — tutors
+ * and the acting admin are excluded before this runs). Wrapped in an
+ * explicit transaction for symmetry with this codebase's other bulk
+ * operations, though a single DELETE statement is already atomic on its
+ * own. Returns the number of rows actually deleted.
+ */
+export async function bulkDelete(userIds: string[]): Promise<number> {
+  if (userIds.length === 0) return 0;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await client.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [userIds]);
+    await client.query("COMMIT");
+    return result.rowCount ?? 0;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}

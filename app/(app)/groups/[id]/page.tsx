@@ -7,7 +7,7 @@ import {
   getCompetencies,
   getGroupSet,
 } from "@/server/modules/competencies/competencies.service";
-import { getGroupById } from "@/server/modules/groups/groups.service";
+import { getGroupById, listGroups } from "@/server/modules/groups/groups.service";
 import { groupAverage } from "@/server/modules/grades/grades.calc";
 import { getMatrix, groupHasGrades } from "@/server/modules/grades/grades.service";
 import { listSnapshots } from "@/server/modules/snapshots/snapshots.service";
@@ -15,11 +15,18 @@ import { getStudents } from "@/server/modules/students/students.service";
 import { ForbiddenError, UnauthorizedError } from "@/server/shared/errors";
 import { GroupDashboard, type DashboardMetrics } from "./group-dashboard";
 
-export default async function GroupPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function GroupPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session?.user) redirect("/login");
 
   const { id } = await params;
+  const { tab } = await searchParams;
 
   try {
     await requireGroupRead(session.user, id);
@@ -32,7 +39,9 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
   const group = await getGroupById(id);
   if (!group) notFound();
 
-  const [students, groupCompetencies, catalog, matrix, snapshots, hasGrades, canWrite] =
+  const isAdmin = session.user.isAdmin;
+
+  const [students, groupCompetencies, catalog, matrix, snapshots, hasGrades, canWrite, allGroups] =
     await Promise.all([
       getStudents(id),
       getGroupSet(id),
@@ -40,8 +49,13 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
       getMatrix(id),
       listSnapshots(id),
       groupHasGrades(id),
-      session.user.isAdmin ? Promise.resolve(true) : isGroupTutor(session.user.userId, id),
+      isAdmin ? Promise.resolve(true) : isGroupTutor(session.user.userId, id),
+      isAdmin ? listGroups() : Promise.resolve([]),
     ]);
+
+  const destinationGroups = allGroups
+    .filter((g) => g.id !== id)
+    .map((g) => ({ id: g.id, name: g.name, code: g.code }));
 
   const weightSum = groupCompetencies.reduce((total, c) => total + c.weight, 0);
   const metrics: DashboardMetrics = {
@@ -66,6 +80,9 @@ export default async function GroupPage({ params }: { params: Promise<{ id: stri
       snapshots={snapshots}
       hasGrades={hasGrades}
       canWrite={canWrite}
+      isAdmin={isAdmin}
+      destinationGroups={destinationGroups}
+      initialTab={tab}
     />
   );
 }

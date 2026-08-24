@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/shell/app-shell";
+import { IdleLogoutWatcher } from "@/components/idle-logout-watcher";
 import { authOptions } from "@/server/modules/auth/next-auth.config";
 import { getGroupsForUser } from "@/server/modules/groups/groups.service";
 import { getOrCreatePreferences } from "@/server/modules/user-preferences/user-preferences.service";
@@ -45,6 +46,7 @@ export default async function AuthenticatedLayout({
         } as React.CSSProperties
       }
     >
+      <IdleLogoutWatcher />
       <AppShell
         isAdmin={isAdmin}
         initialSidebarCollapsed={preferences.sidebarCollapsed}

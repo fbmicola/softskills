@@ -9,7 +9,16 @@ import { exportEvaluationXlsx } from "./evaluation-export.service";
 vi.mock("@/server/modules/grades/grades.service");
 vi.mock("@/server/modules/groups/groups.service");
 
-const GROUP: Group = { id: "group-1", name: "2n A", code: "2A", classroom: null, tutorId: "t1" };
+const GROUP: Group = {
+  id: "group-1",
+  name: "2n A",
+  code: "2A",
+  classroom: null,
+  tutorId: "t1",
+  studyId: null,
+  studyName: null,
+  level: null,
+};
 const MATRIX: EvaluationMatrix = { columns: [], rows: [], completeCount: 0, totalCount: 0 };
 
 describe("exportEvaluationXlsx", () => {

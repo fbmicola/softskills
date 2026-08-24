@@ -14,6 +14,7 @@ import type { SnapshotSummary } from "@/server/modules/snapshots/snapshots.types
 import type { Student } from "@/server/modules/students/students.types";
 import { CompetenciesSection } from "./competencies-section";
 import { EvaluationMatrix } from "./evaluation-matrix";
+import { FeedbackPanel } from "./feedback-panel";
 import { SnapshotsPanel } from "./snapshots-panel";
 import { StudentsManager } from "./students-manager";
 
@@ -27,6 +28,12 @@ export interface DashboardMetrics {
   average: number | null;
 }
 
+export interface DestinationGroup {
+  id: string;
+  name: string;
+  code: string;
+}
+
 interface GroupDashboardProps {
   group: Group;
   metrics: DashboardMetrics;
@@ -37,6 +44,10 @@ interface GroupDashboardProps {
   snapshots: SnapshotSummary[];
   hasGrades: boolean;
   canWrite: boolean;
+  isAdmin: boolean;
+  destinationGroups: DestinationGroup[];
+  /** Tab to open on first render (e.g. deep-linked from the admin dashboard's health panel). */
+  initialTab?: string;
 }
 
 const TABS: TabDef[] = [
@@ -56,6 +67,9 @@ export function GroupDashboard({
   snapshots,
   hasGrades,
   canWrite,
+  isAdmin,
+  destinationGroups,
+  initialTab,
 }: GroupDashboardProps) {
   const router = useRouter();
   const [savingSnapshot, setSavingSnapshot] = useState(false);
@@ -76,6 +90,8 @@ export function GroupDashboard({
           <p className="text-sm text-muted-foreground">
             Codi {group.code}
             {group.classroom ? ` · ${group.classroom}` : ""}
+            {" · "}
+            {group.studyName && group.level ? `${group.studyName} · ${group.level}` : "—"}
           </p>
         </div>
         {canWrite && (
@@ -109,10 +125,21 @@ export function GroupDashboard({
 
       <MetricsStrip metrics={metrics} />
 
-      <Tabs tabs={TABS} defaultTab="avaluacio">
+      <Tabs
+        tabs={TABS}
+        defaultTab={TABS.some((t) => t.key === initialTab) ? initialTab! : "avaluacio"}
+      >
         {(active) => {
           if (active === "alumnes") {
-            return <StudentsManager groupId={group.id} students={students} canWrite={canWrite} />;
+            return (
+              <StudentsManager
+                groupId={group.id}
+                students={students}
+                canWrite={canWrite}
+                isAdmin={isAdmin}
+                destinationGroups={destinationGroups}
+              />
+            );
           }
           if (active === "capacitats") {
             return (
@@ -126,7 +153,7 @@ export function GroupDashboard({
             );
           }
           if (active === "feedback") {
-            return <ComingSoon message="El feedback dels alumnes arribarà aviat." />;
+            return <FeedbackPanel groupId={group.id} canWrite={canWrite} />;
           }
           return (
             <div className="flex flex-col gap-6">
@@ -186,15 +213,6 @@ function MetricTile({
     <div className="rounded-radius-lg border border-border p-3">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className={`mt-1 text-sm font-medium ${valueClass}`}>{value}</p>
-    </div>
-  );
-}
-
-function ComingSoon({ message }: { message: string }) {
-  return (
-    <div className="rounded-radius-lg border border-dashed border-border p-8 text-center">
-      <p className="text-sm text-muted-foreground">{message}</p>
-      <p className="mt-1 text-xs text-muted-foreground">Aviat</p>
     </div>
   );
 }

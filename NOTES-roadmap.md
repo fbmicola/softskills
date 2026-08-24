@@ -5,37 +5,26 @@ change (`/opsx:new`) when its turn comes.
 
 ## Small / medium changes (pending)
 
-- **Update-on-reimport for student import** (optional — decide if wanted): the
-  student import is add-only and deduplicates by email, so re-importing an
-  ieduca export whose emails changed (e.g. personal → institutional) creates
-  duplicates instead of updating. If useful, add an "update existing students"
-  mode that matches on name (not only email) and refreshes the email/fields of
-  a student already in the group, rather than inserting a duplicate. Needs a
-  clear match key and a confirmation step. (Prompted by the two-file email
-  mismatch; left as its own future change.)
+- **Teacher landing dashboard** (next): the admin landing dashboard is shipped;
+  build the teacher branch of `app/(app)/page.tsx` — a visual overview of only
+  the signed-in teacher's own groups (KPIs, per-group cards with weight/eval
+  status + average, final-score histogram, actionable pending list, read-only
+  observer section). Extends the `dashboard` capability. (Update-on-reimport was
+  dropped — not doing it.)
 
-## Larger future features (pending)
+## Decided pivot — promotion is manual, not an academic-year rollover
 
-- **End-of-year student migration (admin)**: admin dashboard actions, **per
-  group**, to **migrate the promoted students** to another group (1r → 2n, or
-  group A → group B): move every student whose `promotes` is set from the source
-  group to the chosen target. Tutor only marks promotion; the admin performs the
-  migration. Needs: source→target selection, moving `students.group_id`, and
-  deciding what happens to the moved students' grades/competency assignments
-  (likely reset in the new group). Sizeable; own change. (User will detail later.)
+Automatic year rollover was dropped: promotion redistributes students across
+groups (a 1r A student can go to 2n B, split across groups), so the system can't
+derive the destination. Groups stay **permanent containers**; students **move
+between groups manually**. The **studies catalog + group level** (already
+shipped) stays for classification (its `num_courses` is now just informational,
+no longer used for a rollover). The full academic-year model is **shelved** —
+revisit only if true multi-year history/restore is ever required. History is
+served instead by the "full backup ZIP" below.
 
-- **Import users via spreadsheet** (future, separate from the student import
-  which is already shipped): bulk-import *users* (tutors/observers) from a
-  spreadsheet with a **downloadable template**.
-
-
-- **Feedback tab (per group)**: a new tab on the group page — for each student a
-  text field holds a comment **generated from that student's competency grades**
-  via a general "generar" action; plus a general **"Enviar feedback"** action
-  that emails each student's generated feedback from the tutor's email. Needs:
-  comment generation (template or AI — decide), email-sending infrastructure
-  (provider — decide), per-group-write authorization. Tab is reserved in the
-  dashboard ("Feedback — aviat"). Sizeable; own change.
+_(Nothing pending here — the manual-promotion pivot's changes are all shipped.
+The only open item is the optional student-import update-on-reimport above.)_
 
 ## Done (shipped)
 
@@ -47,7 +36,37 @@ weights, grades + final score, group dashboard, snapshots (save/restore/history
 paginated lists, the evaluation matrix mobile card layout, tutor-managed group
 observers (compact observer UI + candidates endpoint), the accent theming
 audit (accent chain wired end-to-end + sidebar active-item state), unique group
-names, and the ieduca student spreadsheet import (add-only, per group).
+names, the ieduca student spreadsheet import (add-only, per group), the
+studies catalog + group study/level classification, the **ieduca user import**
+(admin-only bulk create from the G Suite CSV, global local/Google mode, robust
+CSV parse with delimiter detection + mojibake repair, add-only), the **users bulk
+delete** (admin multi-select on the users list, best-effort delete skipping-and-
+reporting group tutors and the acting admin, plus the `feedback_sends` sender FK
+relaxed to `ON DELETE SET NULL` so senders can be deleted while the audit row
+survives), the **idle auto-logout** (admin-configurable inactivity timeout on a
+new `app_settings` singleton + `settings` capability; client idle watcher with a
+pre-logout warning and cross-tab sync, and server-side sliding invalidation via
+the JWT so a stale session fails closed), the **admin landing dashboard** (new
+`dashboard` capability: KPI cards, groups-by-study/level and final-score-band
+charts, login/feedback donuts, a system-health panel, recent-activity feed and
+quick actions — server-aggregated behind `requireAdmin`, with Recharts), the
+**full backup ZIP**
+(admin download, one xlsx per group reusing the evaluation export), and
+**manual student moves** — phase 1 (admin-only move endpoint + "moure l'alumnat
+que promociona a…" on the Alumnes tab; grades/origin-snapshots cleared and
+`promotes` reset, transactional) and phase 2 (free multi-select on the students
+list with a `DataTable` selection primitive + bulk move/delete bar), and the
+**Feedback tab** (deterministic template email of competency scores + final
+grade, per-student eligibility, Postmark batch send with BCC to the tutor,
+1-send-per-group-per-hour rate limit, `feedback_sends` audit log, and
+send progress/success states), and the **editable feedback preview** (group-writer
+edits each eligible student's body in situ before sending — ephemeral page state,
+validated per-student overrides applied server-side only to eligible students,
+nothing persisted), and the **per-tutor feedback template** (each tutor edits the
+salutation/intro/closing prose from settings — stored on `user_preferences`,
+`{nom}`/`{grup}` placeholders, fixed scores/final/footer blocks intact, group
+tutor's template applied regardless of sender; also formalized the
+`user-preferences` capability spec).
 
 ## Environment note (not a change)
 

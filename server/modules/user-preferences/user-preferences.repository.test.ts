@@ -3,6 +3,7 @@ import { pool } from "@/server/db/client";
 import {
   createDefaultPreferences,
   findPreferencesByUserId,
+  updateFeedbackTemplate,
   updatePreferences,
 } from "./user-preferences.repository";
 
@@ -40,6 +41,9 @@ describe("user-preferences.repository", () => {
       accentColor: "#1D9E75",
       density: "comfortable",
       sidebarCollapsed: false,
+      feedbackSalutation: null,
+      feedbackIntro: null,
+      feedbackClosing: null,
     });
   });
 
@@ -53,5 +57,26 @@ describe("user-preferences.repository", () => {
 
     expect(updated.density).toBe("compact");
     expect(updated.accentColor).toBe("#1D9E75");
+  });
+});
+
+describe("updateFeedbackTemplate", () => {
+  it("sets a field to a string value", async () => {
+    const updated = await updateFeedbackTemplate(userId, { feedbackSalutation: "Hola {nom}!" });
+    expect(updated.feedbackSalutation).toBe("Hola {nom}!");
+  });
+
+  it("leaves an omitted field untouched", async () => {
+    // feedbackSalutation was set above; only touch feedbackIntro here.
+    const updated = await updateFeedbackTemplate(userId, { feedbackIntro: "Intro personalitzada." });
+    expect(updated.feedbackIntro).toBe("Intro personalitzada.");
+    expect(updated.feedbackSalutation).toBe("Hola {nom}!");
+  });
+
+  it("clears a field to NULL when explicitly set to null", async () => {
+    const updated = await updateFeedbackTemplate(userId, { feedbackSalutation: null });
+    expect(updated.feedbackSalutation).toBeNull();
+    // Untouched field from the previous test still stands.
+    expect(updated.feedbackIntro).toBe("Intro personalitzada.");
   });
 });

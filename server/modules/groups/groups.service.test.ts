@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as studiesService from "@/server/modules/studies/studies.service";
 import * as usersService from "@/server/modules/users/users.service";
 import { ConflictError } from "@/server/shared/errors";
 import * as repository from "./groups.repository";
@@ -14,9 +15,11 @@ import type { User } from "@/server/modules/users/users.types";
 
 vi.mock("./groups.repository");
 vi.mock("@/server/modules/users/users.service");
+vi.mock("@/server/modules/studies/studies.service");
 
 const TUTOR_A = "11111111-1111-1111-1111-111111111111";
 const TUTOR_B = "22222222-2222-2222-2222-222222222222";
+const STUDY_ID = "99999999-9999-9999-9999-999999999999";
 
 const GROUP: Group = {
   id: "group-1",
@@ -24,11 +27,19 @@ const GROUP: Group = {
   code: "1ESOA",
   classroom: "Aula 12",
   tutorId: TUTOR_A,
+  studyId: STUDY_ID,
+  studyName: "ESO",
+  level: 1,
 };
 
 describe("createGroup", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(studiesService.getStudyById).mockResolvedValue({
+      id: STUDY_ID,
+      name: "ESO",
+      numCourses: 4,
+    });
   });
 
   it("creates a group when the code and name are free", async () => {
@@ -41,6 +52,8 @@ describe("createGroup", () => {
       code: "1ESOA",
       classroom: "Aula 12",
       tutorId: TUTOR_A,
+      studyId: STUDY_ID,
+      level: 1,
     });
 
     expect(repository.createGroup).toHaveBeenCalledWith({
@@ -48,6 +61,8 @@ describe("createGroup", () => {
       code: "1ESOA",
       classroom: "Aula 12",
       tutorId: TUTOR_A,
+      studyId: STUDY_ID,
+      level: 1,
     });
     expect(group.id).toBe("group-1");
   });
@@ -57,7 +72,14 @@ describe("createGroup", () => {
     vi.mocked(repository.findGroupByName).mockResolvedValue(null);
 
     await expect(
-      createGroup({ name: "Altre", code: "1ESOA", classroom: null, tutorId: TUTOR_B }),
+      createGroup({
+        name: "Altre",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_B,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
     ).rejects.toThrow(ConflictError);
 
     expect(repository.createGroup).not.toHaveBeenCalled();
@@ -68,7 +90,14 @@ describe("createGroup", () => {
     vi.mocked(repository.findGroupByName).mockResolvedValue(GROUP);
 
     await expect(
-      createGroup({ name: "1r ESO A", code: "ALTRE", classroom: null, tutorId: TUTOR_B }),
+      createGroup({
+        name: "1r ESO A",
+        code: "ALTRE",
+        classroom: null,
+        tutorId: TUTOR_B,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
     ).rejects.toThrow(ConflictError);
 
     expect(repository.createGroup).not.toHaveBeenCalled();
@@ -76,8 +105,87 @@ describe("createGroup", () => {
 
   it("rejects a group without a name or code", async () => {
     await expect(
-      createGroup({ name: "", code: "", classroom: null, tutorId: TUTOR_A }),
+      createGroup({
+        name: "",
+        code: "",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
     ).rejects.toThrow();
+
+    expect(repository.createGroup).not.toHaveBeenCalled();
+  });
+
+  it("rejects a level below 1", async () => {
+    vi.mocked(repository.findGroupByCode).mockResolvedValue(null);
+    vi.mocked(repository.findGroupByName).mockResolvedValue(null);
+
+    await expect(
+      createGroup({
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 0,
+      }),
+    ).rejects.toThrow();
+
+    expect(repository.createGroup).not.toHaveBeenCalled();
+  });
+
+  it("rejects a level above the study's num_courses", async () => {
+    vi.mocked(repository.findGroupByCode).mockResolvedValue(null);
+    vi.mocked(repository.findGroupByName).mockResolvedValue(null);
+
+    await expect(
+      createGroup({
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 5,
+      }),
+    ).rejects.toThrow(ConflictError);
+
+    expect(repository.createGroup).not.toHaveBeenCalled();
+  });
+
+  it("accepts a level within the study's num_courses range", async () => {
+    vi.mocked(repository.findGroupByCode).mockResolvedValue(null);
+    vi.mocked(repository.findGroupByName).mockResolvedValue(null);
+    vi.mocked(repository.createGroup).mockResolvedValue(GROUP);
+
+    await expect(
+      createGroup({
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 4,
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it("rejects a study that does not exist", async () => {
+    vi.mocked(studiesService.getStudyById).mockResolvedValue(null);
+    vi.mocked(repository.findGroupByCode).mockResolvedValue(null);
+    vi.mocked(repository.findGroupByName).mockResolvedValue(null);
+
+    await expect(
+      createGroup({
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
+    ).rejects.toThrow(ConflictError);
 
     expect(repository.createGroup).not.toHaveBeenCalled();
   });
@@ -86,6 +194,11 @@ describe("createGroup", () => {
 describe("updateGroup", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(studiesService.getStudyById).mockResolvedValue({
+      id: STUDY_ID,
+      name: "ESO",
+      numCourses: 4,
+    });
   });
 
   it("updates the group and clears any prior observer row for the tutor", async () => {
@@ -99,6 +212,8 @@ describe("updateGroup", () => {
       code: "1ESOA",
       classroom: "Aula 12",
       tutorId: TUTOR_B,
+      studyId: STUDY_ID,
+      level: 1,
     });
 
     expect(repository.updateGroup).toHaveBeenCalledWith("group-1", {
@@ -106,6 +221,8 @@ describe("updateGroup", () => {
       code: "1ESOA",
       classroom: "Aula 12",
       tutorId: TUTOR_B,
+      studyId: STUDY_ID,
+      level: 1,
     });
     expect(repository.removeObserver).toHaveBeenCalledWith("group-1", TUTOR_B);
   });
@@ -117,7 +234,14 @@ describe("updateGroup", () => {
     vi.mocked(repository.removeObserver).mockResolvedValue(undefined);
 
     await expect(
-      updateGroup("group-1", { name: "1r ESO A", code: "1ESOA", classroom: null, tutorId: TUTOR_A }),
+      updateGroup("group-1", {
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
     ).resolves.toBeDefined();
   });
 
@@ -126,7 +250,14 @@ describe("updateGroup", () => {
     vi.mocked(repository.findGroupByName).mockResolvedValue(null);
 
     await expect(
-      updateGroup("group-1", { name: "1r ESO A", code: "1ESOA", classroom: null, tutorId: TUTOR_A }),
+      updateGroup("group-1", {
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
     ).rejects.toThrow(ConflictError);
 
     expect(repository.updateGroup).not.toHaveBeenCalled();
@@ -137,7 +268,32 @@ describe("updateGroup", () => {
     vi.mocked(repository.findGroupByName).mockResolvedValue({ ...GROUP, id: "other-group" });
 
     await expect(
-      updateGroup("group-1", { name: "1r ESO A", code: "1ESOA", classroom: null, tutorId: TUTOR_A }),
+      updateGroup("group-1", {
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 1,
+      }),
+    ).rejects.toThrow(ConflictError);
+
+    expect(repository.updateGroup).not.toHaveBeenCalled();
+  });
+
+  it("rejects a level outside the study's range", async () => {
+    vi.mocked(repository.findGroupByCode).mockResolvedValue(null);
+    vi.mocked(repository.findGroupByName).mockResolvedValue(null);
+
+    await expect(
+      updateGroup("group-1", {
+        name: "1r ESO A",
+        code: "1ESOA",
+        classroom: null,
+        tutorId: TUTOR_A,
+        studyId: STUDY_ID,
+        level: 10,
+      }),
     ).rejects.toThrow(ConflictError);
 
     expect(repository.updateGroup).not.toHaveBeenCalled();

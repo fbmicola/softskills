@@ -13,5 +13,9 @@ declare module "next-auth/jwt" {
   interface JWT {
     userId?: string;
     isAdmin?: boolean;
+    /** Timestamp (ms) of the last genuine user-interaction update tick. */
+    lastActivityAt?: number;
+    /** Set when the idle timeout has been exceeded; the session callback reads this to invalidate. */
+    invalid?: boolean;
   }
 }

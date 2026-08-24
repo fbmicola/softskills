@@ -44,14 +44,19 @@ Users and access:
   green `#1D9E75`) and **interface density** (comfortable | compact). They affect
   only that user's view and load with their session.
 - **Group** (grup): a class with exactly one tutor (its writer). Identifying
-  fields: **name** (`nom`), **code** (`codi`, unique — a human identifier
-  distinct from the DB id), and **classroom** (`aula`, the room it resides in).
-  Owns the set of competencies in play, their weights, its students, and its
-  observers.
-- **Student** (alumne): belongs to one group. Fields: full name, email, date
-  of birth, photo, town/locality, postal address, a **promotes** flag
+  fields: **name** (`nom`, unique), **code** (`codi`, unique — a human
+  identifier distinct from the DB id), and **classroom** (`aula`, the room it
+  resides in). Classified by a **study** (`study_id`) and a **level** (`nivell`,
+  the course number within that study). Owns the set of competencies in play,
+  their weights, its students, and its observers.
+- **Study** (estudi): a classification catalog entry a group belongs to. Fields:
+  **name** (`nom`, unique) and **number of courses** (`num_courses`, now
+  informational — used for the level dropdown, not for any automatic rollover).
+- **Student** (alumne): belongs to one group at a time. Fields: full name, email,
+  date of birth, photo, town/locality, postal address, a **promotes** flag
   (`promociona`, a boolean the tutor sets from the student list to mark
-  end-of-year promotion), plus a grade per competency.
+  end-of-year promotion), plus a grade per competency. A student can be **moved
+  between groups** (admin-only) — see the mobility rule under Business rules.
 - **Competency / Key skill** (capacitat clau / skill): a trackable ability
   (autonomy, teamwork, ...). Assigned at the **group** level; every student in
   the group inherits the assigned competencies.
@@ -63,12 +68,23 @@ Users and access:
 - **Snapshot** (foto): a frozen record of the **whole group's** key-competency
   grades at a given moment, identified by the **date** it was taken (no name).
   Kept as history so a tutor can revisit any past date and restore it.
+- **Feedback**: a per-student email summarising that student's competency
+  scores and final grade, composed from a deterministic template (never AI),
+  sent by a group writer to eligible students. See Business rules.
+- **Dashboard** (tauler): the landing screen after login. Admins see a
+  centre-wide overview (counts, grade distribution, system-health issues,
+  recent activity); a tutor/observer sees only their own groups' overview.
+- **App settings** (configuració): a single-row global configuration edited
+  only by admins — currently the session **inactivity timeout** and the
+  **institute logo** (stored in the DB, shown on the login screen).
 
 ## Domain model (initial)
 
 ```
 User (id, email, codi_docent unique, login_method, password_hash?, is_admin, first/last name)
-Group (id, name, code unique, classroom, tutor_id)
+Study (id, name unique, num_courses)       # classification catalog
+Group (id, name unique, code unique, classroom, tutor_id, study_id, level)
+Group (N) ──── (1) Study                    # study_id: RESTRICT
 Group (N) ──── (1) User                    # tutor_id: exactly one tutor per group
                                            #  (NOT NULL, NOT unique — a user may
                                            #  tutor many groups)
@@ -136,6 +152,27 @@ Notes:
   a mandatory confirmation step first. No recycle bin / soft delete. Deleting a
   student purges **everything** belonging to them (grades, snapshots, photo)
   — no orphaned or anonymized entries remain.
+- **Student mobility (move between groups)**: promotion is **manual**, not an
+  automatic academic-year rollover (students redistribute across groups, so the
+  destination can't be derived). Groups are **permanent containers**; students
+  are moved between them by an **admin-only**, transactional operation. Moving a
+  student **resets their grades**, **deletes their snapshot rows in the origin
+  group** (that history is left behind), and **resets `promotes` to false** —
+  the destination group grades them fresh. In-app confirmation names these
+  losses before the move.
+- **Feedback emails**: a group writer can email each eligible student a summary
+  of their competency scores and final grade. The body is a **deterministic
+  template** (no AI): scores + rounded final + a fixed "automated, no-reply,
+  contact your tutor" footer; the tutor's editable base template supplies the
+  surrounding prose and each body may be edited in situ before sending. Only
+  students with a **complete final score and an email on file** are eligible;
+  the rest are skipped and reported. Sent via **Postmark** (fixed sender, BCC
+  the tutor); at most **one bulk send per group per hour**; every attempt is
+  recorded for audit and the rate limit, but the **body is never stored**.
+- **Session inactivity**: sessions auto-close after an **admin-configurable
+  idle timeout** (default 5 min), enforced client-side (warning + logout) and
+  server-side (session invalidation, fails closed), plus a fixed session
+  ceiling.
 
 ## Architecture
 
@@ -151,11 +188,14 @@ same project as a dedicated folder — no separate service.
       auth/                 # local + Google sign-in, session, authorization
       admin/                # admin dashboard operations
       users/                # users + per-group roles (tutor / observer)
-      groups/
-      students/
+      studies/              # study classification catalog
+      groups/               # incl. study/level + observer management
+      students/             # incl. ieduca import + move between groups
       competencies/
       grades/
       snapshots/            # competency-grade history + restore
+      evaluation-export/    # per-group grade matrix -> xlsx
+      evaluation-backup/    # all groups' xlsx bundled -> zip (admin)
     <each module>/
       <module>.repository.ts   # Raw SQL (node-postgres). No ORM.
       <module>.service.ts      # Business logic. No SQL, no HTTP.
@@ -291,6 +331,14 @@ style:
   **whole-group** snapshots of competency grades, identified by date (no name),
   browsable by clicking a date and restorable. On restore the UI advises saving
   the current state as a snapshot first.
+- **Groups classified by study + level**: each group belongs to a **study**
+  (catalog, unique name) and carries a **level** (course number within the
+  study). `num_courses` is informational only — there is **no** automatic
+  year rollover; promotion is manual (see Student mobility).
+- **Promotion is manual, not an academic-year rollover**: groups are permanent;
+  students move between them via the admin-only move operation. The full
+  academic-year model is **shelved**; lightweight history is served by the
+  admin **backup ZIP** (one xlsx per group).
 - **Schedule**: out of scope for now — to be revisited later if adopted.
 
 ## Open questions (to spec before/at implementation)

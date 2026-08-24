@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pool } from "@/server/db/client";
 import {
+  bulkDelete,
   clearPasswordHash,
   createUser,
   deleteUser,
@@ -141,5 +142,82 @@ describe("users.repository", () => {
     await updateUser(userId, { codiDocentProvided: true, codiDocent: null });
     expect(await findUserByCodiDocent("REPO-T-1")).toBeNull();
     expect((await findUserById(userId))?.codiDocent).toBeNull();
+  });
+
+  it("bulkDelete removes exactly the given users and returns the count", async () => {
+    const a = await createUser({
+      email: "users-repo-bulk-a@insbaixcamp.cat",
+      firstName: "Bulk",
+      lastName: "A",
+      loginMethod: "google",
+      isAdmin: false,
+      passwordHash: null,
+      codiDocent: null,
+    });
+    const b = await createUser({
+      email: "users-repo-bulk-b@insbaixcamp.cat",
+      firstName: "Bulk",
+      lastName: "B",
+      loginMethod: "google",
+      isAdmin: false,
+      passwordHash: null,
+      codiDocent: null,
+    });
+
+    const deletedCount = await bulkDelete([a.id, b.id]);
+
+    expect(deletedCount).toBe(2);
+    expect(await findUserById(a.id)).toBeNull();
+    expect(await findUserById(b.id)).toBeNull();
+  });
+
+  it("bulkDelete returns 0 without querying for an empty input", async () => {
+    expect(await bulkDelete([])).toBe(0);
+  });
+
+  it("deleting a user via bulkDelete preserves their feedback_sends row with a null sender", async () => {
+    const sender = await createUser({
+      email: "users-repo-bulk-sender@insbaixcamp.cat",
+      firstName: "Sender",
+      lastName: "Test",
+      loginMethod: "google",
+      isAdmin: false,
+      passwordHash: null,
+      codiDocent: null,
+    });
+
+    const group = await pool.query<{ id: string }>(
+      "INSERT INTO groups (name, code, tutor_id) VALUES ('Bulk Delete Test', 'BD-TEST', $1) RETURNING id",
+      [userId],
+    );
+    const groupId = group.rows[0].id;
+    const student = await pool.query<{ id: string }>(
+      "INSERT INTO students (group_id, first_name, last_name, promotes) VALUES ($1, 'S', 'T', false) RETURNING id",
+      [groupId],
+    );
+    const studentId = student.rows[0].id;
+    const send = await pool.query<{ id: string }>(
+      `INSERT INTO feedback_sends
+         (group_id, student_id, sent_by_user_id, recipient_email, status, postmark_message_id, error_message)
+       VALUES ($1, $2, $3, 'recipient@example.com', 'sent', 'pm-1', NULL)
+       RETURNING id`,
+      [groupId, studentId, sender.id],
+    );
+    const sendId = send.rows[0].id;
+
+    await bulkDelete([sender.id]);
+
+    const row = await pool.query(
+      "SELECT sent_by_user_id, recipient_email, status FROM feedback_sends WHERE id = $1",
+      [sendId],
+    );
+    expect(row.rows[0]).toEqual({
+      sent_by_user_id: null,
+      recipient_email: "recipient@example.com",
+      status: "sent",
+    });
+
+    await pool.query("DELETE FROM feedback_sends WHERE id = $1", [sendId]);
+    await pool.query("DELETE FROM groups WHERE id = $1", [groupId]);
   });
 });

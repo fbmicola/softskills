@@ -7,6 +7,7 @@ import {
   findGroupByCode,
   findGroupById,
   findGroupByName,
+  findTutorIds,
   isGroupObserver,
   isGroupTutor,
   isTutorOfAnyGroup,
@@ -24,6 +25,7 @@ let tutorId: string;
 let observerId: string;
 let outsiderId: string;
 let groupId: string;
+let studyId: string;
 
 async function createUser(email: string): Promise<string> {
   const result = await pool.query<{ id: string }>(
@@ -41,6 +43,13 @@ beforeAll(async () => {
   observerId = await createUser(OBSERVER_EMAIL);
   outsiderId = await createUser(OUTSIDER_EMAIL);
 
+  const study = await pool.query<{ id: string }>(
+    "INSERT INTO studies (name, num_courses) VALUES ('ZZ Test Groups Repo Study', 4) RETURNING id",
+  );
+  studyId = study.rows[0].id;
+
+  // Left without a study/level on purpose: mirrors an existing group that
+  // predates this change.
   const group = await pool.query<{ id: string }>(
     "INSERT INTO groups (name, code, classroom, tutor_id) VALUES ('Repo Base', 'REPO-BASE', 'Aula 1', $1) RETURNING id",
     [tutorId],
@@ -56,6 +65,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await pool.query("DELETE FROM group_observers WHERE group_id = $1", [groupId]);
   await pool.query("DELETE FROM groups WHERE id = $1", [groupId]);
+  await pool.query("DELETE FROM studies WHERE id = $1", [studyId]);
   await pool.query("DELETE FROM users WHERE email = ANY($1)", [
     [TUTOR_EMAIL, OBSERVER_EMAIL, OUTSIDER_EMAIL],
   ]);
@@ -93,9 +103,30 @@ describe("groups.repository", () => {
     expect(await isTutorOfAnyGroup(outsiderId)).toBe(false);
   });
 
+  it("findTutorIds returns only the candidates who tutor at least one group", async () => {
+    const result = await findTutorIds([tutorId, observerId, outsiderId]);
+    expect(result).toEqual(new Set([tutorId]));
+  });
+
+  it("findTutorIds returns an empty set when no candidate tutors a group", async () => {
+    const result = await findTutorIds([observerId, outsiderId]);
+    expect(result).toEqual(new Set());
+  });
+
+  it("findTutorIds returns an empty set for an empty input", async () => {
+    expect(await findTutorIds([])).toEqual(new Set());
+  });
+
   it("finds a group by id", async () => {
     const group = await findGroupById(groupId);
     expect(group?.tutorId).toBe(tutorId);
+  });
+
+  it("a group predating this change reads back with a null study and level", async () => {
+    const group = await findGroupById(groupId);
+    expect(group?.studyId).toBeNull();
+    expect(group?.studyName).toBeNull();
+    expect(group?.level).toBeNull();
   });
 
   it("returns null when no group matches the id", async () => {
@@ -131,19 +162,27 @@ describe("groups.repository", () => {
       code: "REPO-C1",
       classroom: null,
       tutorId,
+      studyId,
+      level: 1,
     });
     expect(created.tutorId).toBe(tutorId);
     expect(created.name).toBe("Repo C1");
+    expect(created.studyId).toBe(studyId);
+    expect(created.studyName).toBe("ZZ Test Groups Repo Study");
+    expect(created.level).toBe(1);
 
     const updated = await updateGroup(created.id, {
       name: "Repo C1 renamed",
       code: "REPO-C1B",
       classroom: "Aula 9",
       tutorId: outsiderId,
+      studyId,
+      level: 2,
     });
     expect(updated.tutorId).toBe(outsiderId);
     expect(updated.code).toBe("REPO-C1B");
     expect(updated.classroom).toBe("Aula 9");
+    expect(updated.level).toBe(2);
 
     await deleteGroup(created.id);
     expect(await findGroupById(created.id)).toBeNull();
@@ -155,6 +194,8 @@ describe("groups.repository", () => {
       code: "REPO-C2",
       classroom: null,
       tutorId,
+      studyId: null,
+      level: null,
     });
 
     await addObserver(created.id, outsiderId);
@@ -189,6 +230,8 @@ describe("groups.repository", () => {
       code: "REPO-DUP",
       classroom: null,
       tutorId,
+      studyId: null,
+      level: null,
     });
     // Insert an observer row for the tutor directly (the service would forbid
     // this, but the repository dedup must hold regardless).

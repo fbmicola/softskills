@@ -4,6 +4,7 @@ import * as groupsRepository from "@/server/modules/groups/groups.repository";
 import { ConflictError } from "@/server/shared/errors";
 import * as repository from "./users.repository";
 import {
+  bulkDeleteUsers,
   createUser,
   deleteUser,
   ensureBootstrapAdmin,
@@ -265,6 +266,82 @@ describe("deleteUser", () => {
     await expect(deleteUser(LOCAL_USER.id)).rejects.toThrow(ConflictError);
 
     expect(repository.deleteUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulkDeleteUsers", () => {
+  const ADMIN_ID = "11111111-1111-1111-1111-111111111111";
+  const TUTOR_ID = "22222222-2222-2222-2222-222222222222";
+  const ORDINARY_ID = "33333333-3333-3333-3333-333333333333";
+  const OTHER_ID = "44444444-4444-4444-4444-444444444444";
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it("deletes everyone when no exclusion applies", async () => {
+    vi.mocked(groupsRepository.findTutorIds).mockResolvedValue(new Set());
+    vi.mocked(repository.bulkDelete).mockResolvedValue(2);
+
+    const result = await bulkDeleteUsers({ userIds: [ORDINARY_ID, OTHER_ID] }, ADMIN_ID);
+
+    expect(repository.bulkDelete).toHaveBeenCalledWith([ORDINARY_ID, OTHER_ID]);
+    expect(result).toEqual({ deleted: 2, skipped: [] });
+  });
+
+  it("skips a tutor and reports it, deleting the rest", async () => {
+    vi.mocked(groupsRepository.findTutorIds).mockResolvedValue(new Set([TUTOR_ID]));
+    vi.mocked(repository.bulkDelete).mockResolvedValue(1);
+
+    const result = await bulkDeleteUsers({ userIds: [TUTOR_ID, ORDINARY_ID] }, ADMIN_ID);
+
+    expect(groupsRepository.findTutorIds).toHaveBeenCalledWith([TUTOR_ID, ORDINARY_ID]);
+    expect(repository.bulkDelete).toHaveBeenCalledWith([ORDINARY_ID]);
+    expect(result).toEqual({
+      deleted: 1,
+      skipped: [{ userId: TUTOR_ID, reason: "tutor" }],
+    });
+  });
+
+  it("skips the acting admin themselves and reports it", async () => {
+    vi.mocked(groupsRepository.findTutorIds).mockResolvedValue(new Set());
+    vi.mocked(repository.bulkDelete).mockResolvedValue(1);
+
+    const result = await bulkDeleteUsers({ userIds: [ADMIN_ID, ORDINARY_ID] }, ADMIN_ID);
+
+    // The self-excluded id is never even passed to the tutor check.
+    expect(groupsRepository.findTutorIds).toHaveBeenCalledWith([ORDINARY_ID]);
+    expect(repository.bulkDelete).toHaveBeenCalledWith([ORDINARY_ID]);
+    expect(result).toEqual({
+      deleted: 1,
+      skipped: [{ userId: ADMIN_ID, reason: "self" }],
+    });
+  });
+
+  it("reports an admin who is also a tutor only once, under self", async () => {
+    vi.mocked(groupsRepository.findTutorIds).mockResolvedValue(new Set());
+    vi.mocked(repository.bulkDelete).mockResolvedValue(0);
+
+    const result = await bulkDeleteUsers({ userIds: [ADMIN_ID] }, ADMIN_ID);
+
+    expect(result.skipped).toEqual([{ userId: ADMIN_ID, reason: "self" }]);
+    expect(result.skipped).toHaveLength(1);
+  });
+
+  it("never calls bulkDelete when every candidate is excluded", async () => {
+    vi.mocked(groupsRepository.findTutorIds).mockResolvedValue(new Set([TUTOR_ID]));
+    vi.mocked(repository.bulkDelete).mockResolvedValue(0);
+
+    const result = await bulkDeleteUsers({ userIds: [ADMIN_ID, TUTOR_ID] }, ADMIN_ID);
+
+    expect(repository.bulkDelete).toHaveBeenCalledWith([]);
+    expect(result.deleted).toBe(0);
+    expect(result.skipped).toEqual(
+      expect.arrayContaining([
+        { userId: ADMIN_ID, reason: "self" },
+        { userId: TUTOR_ID, reason: "tutor" },
+      ]),
+    );
   });
 });
 

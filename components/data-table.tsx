@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp } from "lucide-react";
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Table,
   TableBody,
@@ -45,6 +45,11 @@ const HIDE_BELOW_CLASS: Record<NonNullable<DataTableColumn<unknown>["hideBelow"]
 const SELECT_CLASS = "h-control-md rounded-radius border border-border bg-surface px-3 text-sm";
 const PAGE_SIZE_OPTIONS: PageSize[] = [10, 20, 30, "all"];
 
+export interface DataTableSelection {
+  selectedKeys: Set<string>;
+  onSelectedKeysChange: (keys: Set<string>) => void;
+}
+
 interface DataTableProps<T> {
   rows: T[];
   columns: DataTableColumn<T>[];
@@ -65,6 +70,14 @@ interface DataTableProps<T> {
   emptyMessage?: string;
   /** Optional extra content rendered under a row (e.g. an inline error). */
   renderRowExtra?: (row: T) => ReactNode;
+  /**
+   * Opt-in row selection: a checkbox column (table) / per-card checkbox
+   * (mobile) plus a header "select all" checkbox. Omitted entirely, the
+   * table renders with no selection UI and no behavior change. State is
+   * controlled by the consumer, keyed by `rowKey`, so it survives filter/
+   * sort/page changes on its own.
+   */
+  selection?: DataTableSelection;
 }
 
 export function DataTable<T>({
@@ -77,6 +90,7 @@ export function DataTable<T>({
   toolbar,
   emptyMessage = "No hi ha resultats.",
   renderRowExtra,
+  selection,
 }: DataTableProps<T>) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: string; direction: SortDirection } | null>(null);
@@ -131,7 +145,43 @@ export function DataTable<T>({
     setPage(1);
   }
 
-  const columnCount = columns.length + (renderActions ? 1 : 0);
+  // Selection scope is the current filtered+sorted result set (all pages),
+  // not just the visible page — so "select all" means "all matching the
+  // current search", and the header checkbox's indeterminate state reflects
+  // that same scope.
+  const selectableKeys = useMemo(() => sorted.map(rowKey), [sorted, rowKey]);
+  const selectedInScope = selection
+    ? selectableKeys.filter((key) => selection.selectedKeys.has(key)).length
+    : 0;
+  const allSelected = selection !== undefined && selectableKeys.length > 0 && selectedInScope === selectableKeys.length;
+  const someSelected = selection !== undefined && selectedInScope > 0 && !allSelected;
+
+  function toggleAll() {
+    if (!selection) return;
+    if (allSelected) {
+      const next = new Set(selection.selectedKeys);
+      for (const key of selectableKeys) next.delete(key);
+      selection.onSelectedKeysChange(next);
+    } else {
+      const next = new Set(selection.selectedKeys);
+      for (const key of selectableKeys) next.add(key);
+      selection.onSelectedKeysChange(next);
+    }
+  }
+
+  function toggleRow(key: string) {
+    if (!selection) return;
+    const next = new Set(selection.selectedKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    selection.onSelectedKeysChange(next);
+  }
+
+  function clearSelection() {
+    selection?.onSelectedKeysChange(new Set());
+  }
+
+  const columnCount = columns.length + (renderActions ? 1 : 0) + (selection ? 1 : 0);
 
   return (
     <div className="mt-4 flex flex-col gap-3">
@@ -145,6 +195,20 @@ export function DataTable<T>({
         />
         {toolbar}
       </div>
+
+      {selection && selection.selectedKeys.size > 0 && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <span>{selection.selectedKeys.size} seleccionats</span>
+          <button
+            type="button"
+            onClick={clearSelection}
+            className="inline-flex items-center gap-1 text-foreground hover:underline"
+          >
+            <X className="size-3.5" />
+            Esborra selecció
+          </button>
+        </div>
+      )}
 
       {/*
         Below `md`: a stacked card list — one card per row, each column shown as
@@ -203,11 +267,21 @@ export function DataTable<T>({
         ) : (
           pageRows.map((row) => {
             const extra = renderRowExtra?.(row);
+            const key = rowKey(row);
             return (
               <div
-                key={rowKey(row)}
+                key={key}
                 className="rounded-radius-lg border border-border p-4"
               >
+                {selection && (
+                  <input
+                    type="checkbox"
+                    checked={selection.selectedKeys.has(key)}
+                    onChange={() => toggleRow(key)}
+                    aria-label="Selecciona"
+                    className="mb-2"
+                  />
+                )}
                 <dl className="flex flex-col gap-2">
                   {columns.map((column) => (
                     <div
@@ -235,6 +309,16 @@ export function DataTable<T>({
         <Table>
           <TableHeader>
             <TableRow>
+              {selection && (
+                <TableHead className="w-10">
+                  <IndeterminateCheckbox
+                    checked={allSelected}
+                    indeterminate={someSelected}
+                    onChange={toggleAll}
+                    aria-label="Selecciona-ho tot"
+                  />
+                </TableHead>
+              )}
               {columns.map((column) => (
                 <TableHead
                   key={column.key}
@@ -272,9 +356,20 @@ export function DataTable<T>({
             ) : (
               pageRows.map((row) => {
                 const extra = renderRowExtra?.(row);
+                const key = rowKey(row);
                 return (
-                  <Fragment key={rowKey(row)}>
+                  <Fragment key={key}>
                     <TableRow className="odd:bg-row-alt">
+                      {selection && (
+                        <TableCell>
+                          <input
+                            type="checkbox"
+                            checked={selection.selectedKeys.has(key)}
+                            onChange={() => toggleRow(key)}
+                            aria-label="Selecciona"
+                          />
+                        </TableCell>
+                      )}
                       {columns.map((column) => (
                         <TableCell
                           key={column.key}
@@ -345,6 +440,38 @@ export function DataTable<T>({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A checkbox that can render a visual indeterminate state (native `<input>`
+ * only exposes this via the DOM property, not an HTML attribute/React prop).
+ */
+function IndeterminateCheckbox({
+  checked,
+  indeterminate,
+  onChange,
+  "aria-label": ariaLabel,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  onChange: () => void;
+  "aria-label": string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={checked}
+      onChange={onChange}
+      aria-label={ariaLabel}
+    />
   );
 }
 

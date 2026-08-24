@@ -2,9 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowRightLeft, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DataTable, type DataTableColumn } from "@/components/data-table";
+import { DataTable, type DataTableColumn, type DataTableSelection } from "@/components/data-table";
 import { EditDialog } from "@/components/edit-dialog";
 import { FieldLabel } from "@/components/field-label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,11 +13,14 @@ import { Input } from "@/components/ui/input";
 import { extractApiErrorMessage } from "@/lib/api-error";
 import type { ImportSummary } from "@/server/modules/student-import/student-import.types";
 import type { Student } from "@/server/modules/students/students.types";
+import type { DestinationGroup } from "./group-dashboard";
 
 interface StudentsManagerProps {
   groupId: string;
   students: Student[];
   canWrite: boolean;
+  isAdmin: boolean;
+  destinationGroups: DestinationGroup[];
 }
 
 interface FormState {
@@ -48,7 +51,13 @@ function photoUrl(groupId: string, studentId: string): string {
   return `/api/groups/${groupId}/students/${studentId}/photo`;
 }
 
-export function StudentsManager({ groupId, students, canWrite }: StudentsManagerProps) {
+export function StudentsManager({
+  groupId,
+  students,
+  canWrite,
+  isAdmin,
+  destinationGroups,
+}: StudentsManagerProps) {
   const router = useRouter();
 
   const [editing, setEditing] = useState<Student | null>(null);
@@ -72,6 +81,25 @@ export function StudentsManager({ groupId, students, canWrite }: StudentsManager
   // Optimistic overrides for the per-row promotes toggle (id -> value).
   const [promotesOverrides, setPromotesOverrides] = useState<Record<string, boolean>>({});
   const [promotesError, setPromotesError] = useState<string | null>(null);
+
+  const [moveDestinationId, setMoveDestinationId] = useState(destinationGroups[0]?.id ?? "");
+  const [moveConfirmOpen, setMoveConfirmOpen] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [movePending, setMovePending] = useState(false);
+
+  // Free multi-selection for bulk actions (moure / esborrar). Selection is
+  // kept by student id across search/sort/page changes — DataTable never
+  // prunes it, so it can include ids currently hidden by the active filter.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkMoveDestinationId, setBulkMoveDestinationId] = useState(
+    destinationGroups[0]?.id ?? "",
+  );
+  const [bulkMoveConfirmOpen, setBulkMoveConfirmOpen] = useState(false);
+  const [bulkMoveError, setBulkMoveError] = useState<string | null>(null);
+  const [bulkMovePending, setBulkMovePending] = useState(false);
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
+  const [bulkDeletePending, setBulkDeletePending] = useState(false);
 
   function promotesOf(student: Student): boolean {
     return promotesOverrides[student.id] ?? student.promotes;
@@ -104,6 +132,88 @@ export function StudentsManager({ groupId, students, canWrite }: StudentsManager
       return;
     }
 
+    router.refresh();
+  }
+
+  const promotedStudents = students.filter((s) => promotesOf(s));
+  const moveDestination = destinationGroups.find((g) => g.id === moveDestinationId) ?? null;
+
+  async function confirmMove() {
+    if (promotedStudents.length === 0 || !moveDestination) return;
+    setMovePending(true);
+    setMoveError(null);
+
+    const response = await fetch(`/api/groups/${groupId}/students/move`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        studentIds: promotedStudents.map((s) => s.id),
+        destinationGroupId: moveDestination.id,
+      }),
+    });
+
+    setMovePending(false);
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      setMoveError(extractApiErrorMessage(data, "No s'ha pogut moure l'alumnat."));
+      return;
+    }
+
+    setMoveConfirmOpen(false);
+    router.refresh();
+  }
+
+  const bulkMoveDestination = destinationGroups.find((g) => g.id === bulkMoveDestinationId) ?? null;
+
+  async function confirmBulkMove() {
+    if (selectedIds.size === 0 || !bulkMoveDestination) return;
+    setBulkMovePending(true);
+    setBulkMoveError(null);
+
+    const response = await fetch(`/api/groups/${groupId}/students/move`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        studentIds: [...selectedIds],
+        destinationGroupId: bulkMoveDestination.id,
+      }),
+    });
+
+    setBulkMovePending(false);
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      setBulkMoveError(extractApiErrorMessage(data, "No s'ha pogut moure l'alumnat."));
+      return;
+    }
+
+    setBulkMoveConfirmOpen(false);
+    setSelectedIds(new Set());
+    router.refresh();
+  }
+
+  async function confirmBulkDelete() {
+    if (selectedIds.size === 0) return;
+    setBulkDeletePending(true);
+    setBulkDeleteError(null);
+
+    const response = await fetch(`/api/groups/${groupId}/students/bulk-delete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ studentIds: [...selectedIds] }),
+    });
+
+    setBulkDeletePending(false);
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      setBulkDeleteError(extractApiErrorMessage(data, "No s'ha pogut esborrar l'alumnat."));
+      return;
+    }
+
+    setBulkDeleteConfirmOpen(false);
+    setSelectedIds(new Set());
     router.refresh();
   }
 
@@ -281,9 +391,96 @@ export function StudentsManager({ groupId, students, canWrite }: StudentsManager
 
   const currentPhoto = editing?.hasPhoto && !removePhoto && !photoFile;
 
+  const selection: DataTableSelection | undefined = canWrite
+    ? { selectedKeys: selectedIds, onSelectedKeysChange: setSelectedIds }
+    : undefined;
+
   return (
     <>
       {promotesError && <p className="mb-2 text-sm text-destructive">{promotesError}</p>}
+      {isAdmin && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-radius-lg border border-border p-3">
+          <span className="text-sm">Moure l&apos;alumnat que promociona a…</span>
+          <select
+            value={moveDestinationId}
+            onChange={(e) => setMoveDestinationId(e.target.value)}
+            disabled={destinationGroups.length === 0 || promotedStudents.length === 0}
+            className="h-control-md rounded-radius border border-border bg-surface px-3 text-sm disabled:opacity-50"
+          >
+            {destinationGroups.length === 0 && <option value="">No hi ha altres grups</option>}
+            {destinationGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} ({g.code})
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setMoveError(null);
+              setMoveConfirmOpen(true);
+            }}
+            disabled={destinationGroups.length === 0 || promotedStudents.length === 0}
+          >
+            <ArrowRightLeft className="size-4" />
+            Moure
+          </Button>
+          {promotedStudents.length === 0 && (
+            <span className="text-sm text-muted-foreground">Cap alumne marcat</span>
+          )}
+        </div>
+      )}
+      {selectedIds.size > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-radius-lg border border-border p-3">
+          <span className="text-sm">
+            Amb l&apos;alumnat seleccionat… ({selectedIds.size} alumnes)
+          </span>
+          {isAdmin && (
+            <>
+              <select
+                value={bulkMoveDestinationId}
+                onChange={(e) => setBulkMoveDestinationId(e.target.value)}
+                disabled={destinationGroups.length === 0}
+                className="h-control-md rounded-radius border border-border bg-surface px-3 text-sm disabled:opacity-50"
+              >
+                {destinationGroups.length === 0 && (
+                  <option value="">No hi ha altres grups</option>
+                )}
+                {destinationGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.code})
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setBulkMoveError(null);
+                  setBulkMoveConfirmOpen(true);
+                }}
+                disabled={destinationGroups.length === 0}
+              >
+                <ArrowRightLeft className="size-4" />
+                Moure a un altre grup
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+            onClick={() => {
+              setBulkDeleteError(null);
+              setBulkDeleteConfirmOpen(true);
+            }}
+          >
+            <Trash2 className="size-4" />
+            Esborrar
+          </Button>
+        </div>
+      )}
       <DataTable
         rows={students}
         columns={columns}
@@ -293,6 +490,7 @@ export function StudentsManager({ groupId, students, canWrite }: StudentsManager
         }
         searchPlaceholder="Cerca alumnes…"
         emptyMessage="Aquest grup encara no té alumnes."
+        selection={selection}
         toolbar={
           canWrite ? (
             <div className="flex gap-2">
@@ -456,6 +654,56 @@ export function StudentsManager({ groupId, students, canWrite }: StudentsManager
         error={deleteError}
         pending={deletePending}
         onConfirm={confirmDelete}
+      />
+
+      <ConfirmDialog
+        open={moveConfirmOpen}
+        onOpenChange={(open) => {
+          setMoveConfirmOpen(open);
+          if (!open) setMoveError(null);
+        }}
+        title="Moure l'alumnat que promociona"
+        description={
+          moveDestination
+            ? `Es mouran ${promotedStudents.length} alumnes al grup ${moveDestination.name} (${moveDestination.code}). Les seves notes es reiniciaran, es perdrà el seu historial de fotos d'avaluació d'aquest grup, i es barrejaran amb els alumnes existents del grup destí.`
+            : undefined
+        }
+        confirmLabel="Moure"
+        error={moveError}
+        pending={movePending}
+        onConfirm={confirmMove}
+      />
+
+      <ConfirmDialog
+        open={bulkMoveConfirmOpen}
+        onOpenChange={(open) => {
+          setBulkMoveConfirmOpen(open);
+          if (!open) setBulkMoveError(null);
+        }}
+        title="Moure a un altre grup"
+        description={
+          bulkMoveDestination
+            ? `Es mouran ${selectedIds.size} alumnes al grup ${bulkMoveDestination.name} (${bulkMoveDestination.code}). Les seves notes es reiniciaran, es perdrà el seu historial de fotos d'avaluació d'aquest grup, i es barrejaran amb els alumnes existents del grup destí.`
+            : undefined
+        }
+        confirmLabel="Moure"
+        error={bulkMoveError}
+        pending={bulkMovePending}
+        onConfirm={confirmBulkMove}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteConfirmOpen}
+        onOpenChange={(open) => {
+          setBulkDeleteConfirmOpen(open);
+          if (!open) setBulkDeleteError(null);
+        }}
+        title="Esborrar l'alumnat seleccionat"
+        description={`S'esborraran ${selectedIds.size} alumnes i totes les seves dades. Alguns poden no ser visibles amb el filtre actual.`}
+        confirmLabel="Esborrar"
+        error={bulkDeleteError}
+        pending={bulkDeletePending}
+        onConfirm={confirmBulkDelete}
       />
 
       <EditDialog

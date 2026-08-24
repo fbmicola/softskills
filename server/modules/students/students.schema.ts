@@ -53,3 +53,20 @@ export type CreateStudentInput = z.input<typeof createStudentSchema>;
 export const updateStudentSchema = z.object(studentFields);
 
 export type UpdateStudentInput = z.input<typeof updateStudentSchema>;
+
+export const moveStudentsSchema = z.object({
+  studentIds: z
+    .array(z.string().uuid())
+    .min(1, "Cal seleccionar almenys un alumne per moure."),
+  destinationGroupId: z.string().uuid("El grup de destinació no és vàlid."),
+});
+
+export type MoveStudentsInput = z.input<typeof moveStudentsSchema>;
+
+export const bulkDeleteStudentsSchema = z.object({
+  studentIds: z
+    .array(z.string().uuid())
+    .min(1, "Cal seleccionar almenys un alumne per esborrar."),
+});
+
+export type BulkDeleteStudentsInput = z.input<typeof bulkDeleteStudentsSchema>;

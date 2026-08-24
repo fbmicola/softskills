@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
+import { Download, GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { EditDialog } from "@/components/edit-dialog";
@@ -13,11 +13,13 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { extractApiErrorMessage } from "@/lib/api-error";
 import type { GroupSummary } from "@/server/modules/groups/groups.types";
+import type { Study } from "@/server/modules/studies/studies.types";
 import type { User } from "@/server/modules/users/users.types";
 
 interface GroupsAdminProps {
   groups: GroupSummary[];
   users: User[];
+  studies: Study[];
 }
 
 interface FormState {
@@ -25,18 +27,27 @@ interface FormState {
   code: string;
   classroom: string;
   tutorId: string;
+  studyId: string;
+  level: string;
 }
 
-function emptyForm(users: User[]): FormState {
-  return { name: "", code: "", classroom: "", tutorId: users[0]?.id ?? "" };
+export function emptyForm(users: User[], studies: Study[]): FormState {
+  return {
+    name: "",
+    code: "",
+    classroom: "",
+    tutorId: users[0]?.id ?? "",
+    studyId: studies[0]?.id ?? "",
+    level: studies[0] ? "1" : "",
+  };
 }
 
-export function GroupsAdmin({ groups, users }: GroupsAdminProps) {
+export function GroupsAdmin({ groups, users, studies }: GroupsAdminProps) {
   const router = useRouter();
 
   const [editing, setEditing] = useState<GroupSummary | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [form, setForm] = useState<FormState>(emptyForm(users));
+  const [form, setForm] = useState<FormState>(emptyForm(users, studies));
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -44,23 +55,37 @@ export function GroupsAdmin({ groups, users }: GroupsAdminProps) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletePending, setDeletePending] = useState(false);
 
+  const selectedStudy = studies.find((s) => s.id === form.studyId) ?? null;
+  const levelOptions = selectedStudy
+    ? Array.from({ length: selectedStudy.numCourses }, (_, i) => i + 1)
+    : [];
+
   function openCreate() {
     setEditing(null);
-    setForm(emptyForm(users));
+    setForm(emptyForm(users, studies));
     setFormError(null);
     setDialogOpen(true);
   }
 
   function openEdit(group: GroupSummary) {
+    const studyId = group.studyId ?? studies[0]?.id ?? "";
+    const study = studies.find((s) => s.id === studyId) ?? null;
     setEditing(group);
     setForm({
       name: group.name,
       code: group.code,
       classroom: group.classroom ?? "",
       tutorId: group.tutorId,
+      studyId,
+      level: group.level ? String(group.level) : study ? "1" : "",
     });
     setFormError(null);
     setDialogOpen(true);
+  }
+
+  function handleStudyChange(studyId: string) {
+    const study = studies.find((s) => s.id === studyId) ?? null;
+    setForm({ ...form, studyId, level: study ? "1" : "" });
   }
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
@@ -73,6 +98,8 @@ export function GroupsAdmin({ groups, users }: GroupsAdminProps) {
       code: form.code,
       classroom: form.classroom,
       tutorId: form.tutorId,
+      studyId: form.studyId,
+      level: Number(form.level),
     };
 
     const url = editing ? `/api/groups/${editing.id}` : "/api/groups";
@@ -130,6 +157,14 @@ export function GroupsAdmin({ groups, users }: GroupsAdminProps) {
       sortable: true,
     },
     {
+      key: "study",
+      header: "Estudi",
+      render: (g) => (g.studyName && g.level ? `${g.studyName} · ${g.level}` : "—"),
+      hideBelow: "md",
+      sortable: true,
+      sortValue: (g) => g.studyName ?? "",
+    },
+    {
       key: "observers",
       header: "Observadors",
       render: (g) => g.observerCount,
@@ -148,10 +183,19 @@ export function GroupsAdmin({ groups, users }: GroupsAdminProps) {
         searchPlaceholder="Cerca grups…"
         emptyMessage="No hi ha grups."
         toolbar={
-          <Button onClick={openCreate}>
-            <Plus className="size-4" />
-            Nou grup
-          </Button>
+          <div className="flex gap-2">
+            <a
+              href="/api/admin/evaluation-backup"
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <Download className="size-4" />
+              Descarrega còpia de seguretat
+            </a>
+            <Button onClick={openCreate}>
+              <Plus className="size-4" />
+              Nou grup
+            </Button>
+          </div>
         }
         renderActions={(g) => (
           <div className="flex justify-end gap-1">
@@ -230,6 +274,37 @@ export function GroupsAdmin({ groups, users }: GroupsAdminProps) {
               {users.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.firstName} {u.lastName}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <FieldLabel required>Estudi</FieldLabel>
+            <select
+              value={form.studyId}
+              onChange={(e) => handleStudyChange(e.target.value)}
+              className="h-control-md rounded-radius border border-border bg-surface px-3 text-sm"
+            >
+              {studies.length === 0 && <option value="">No hi ha estudis al catàleg</option>}
+              {studies.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <FieldLabel required>Nivell</FieldLabel>
+            <select
+              value={form.level}
+              onChange={(e) => setForm({ ...form, level: e.target.value })}
+              disabled={levelOptions.length === 0}
+              className="h-control-md rounded-radius border border-border bg-surface px-3 text-sm disabled:opacity-50"
+            >
+              {levelOptions.length === 0 && <option value="">—</option>}
+              {levelOptions.map((level) => (
+                <option key={level} value={level}>
+                  {level}
                 </option>
               ))}
             </select>

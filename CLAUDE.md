@@ -184,15 +184,22 @@ pattern is needed, add it as a tokenized primitive so the whole app can share it
     strip** always visible (alumnes, capacitats, weight sum with its 100% state,
     group average) for an at-a-glance read without entering any section.
   - **Tabs** below give each section the full width: **Alumnes**, **Capacitats**,
-    **Avaluació** (the default/opening tab), and a reserved **Feedback** tab.
+    **Avaluació** (the default/opening tab), and **Feedback**.
     The Avaluació tab hosts the students × competencies grade matrix (built in
     the grades change); the final score shows only when all of a student's
     competencies are graded.
   - Header action **"Guardar avaluació actual"** = the group snapshot ("foto");
     never labelled "foto" in the UI (a teacher reads that literally). Snapshot
     history is browsed by date.
-  - Reserved actions to place now, spec later: **"Exportar xlsx"** (in the
-    Avaluació toolbar) and the **Feedback** tab. See `NOTES-roadmap.md`.
+  - **"Exportar xlsx"** (Avaluació toolbar) exports the group's grade matrix.
+  - The **Feedback** tab is shipped: it composes a deterministic per-student
+    email (competency scores + rounded final + a fixed "automated, no-reply"
+    footer; the tutor's editable base template supplies the surrounding prose,
+    and each body can be edited in situ before sending) and sends it via
+    **Postmark** (`From = info@insbaixcamp.org`, BCC the tutor), only to
+    students with a complete final score and an email on file, at most **one
+    bulk send per group per hour**, recording every attempt in `feedback_sends`
+    without ever persisting the body. See `Data & security`.
   - Reuses the shell, tokens, `DataTable`/dialogs, mobile card layout, icon
     actions and plain-Catalan errors — the dashboard is a composition, not new
     chrome.
@@ -203,7 +210,20 @@ pattern is needed, add it as a tokenized primitive so the whole app can share it
   **minors**. Apply least privilege, validate all input, and enforce per-group
   isolation server-side on every query. See RGPD/LOPD notes in `project.md`.
 - Secrets come from environment variables only. Never commit `.env`; keep
-  `.env.example` current.
+  `.env.example` current. Prod secrets (DB URL, `NEXTAUTH_SECRET`, Google
+  OAuth, `POSTMARK_SERVER_TOKEN`) live in the host's env config.
+- **Email (feedback)**: sent through **Postmark** via an isolated gateway that
+  reads `POSTMARK_SERVER_TOKEN` from env. The email **body is never persisted**
+  (only recipient, status and Postmark id land in `feedback_sends`). Emailing a
+  minor's grades is sensitive: keep the audit trail, never log the body.
+- **Global config & sessions**: system-wide admin settings (idle-logout
+  timeout, institute logo bytes) live in a **single-row `app_settings`** table,
+  edited only by admins from the shared "Configuració" screen. Sessions
+  auto-expire after the configured **inactivity** window — enforced both
+  client-side (idle watcher + warning) and server-side (JWT invalidation, fails
+  closed) — on top of the fixed session ceiling. The institute logo is the only
+  publicly readable setting (needed pre-login); everything else requires a
+  session.
 
 ## Database changes
 

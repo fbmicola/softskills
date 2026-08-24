@@ -1,19 +1,25 @@
 import { NotFoundError, ValidationError } from "@/server/shared/errors";
 import {
+  bulkRemove as bulkRemoveRow,
   clearPhoto as clearPhotoRow,
   create as createRow,
   getInGroup,
   getPhoto as getPhotoRow,
   listByGroup,
+  moveStudents as moveStudentsRow,
   remove as removeRow,
   setPhoto as setPhotoRow,
   setPromotes as setPromotesRow,
   update as updateRow,
 } from "./students.repository";
 import {
+  bulkDeleteStudentsSchema,
   createStudentSchema,
+  moveStudentsSchema,
   updateStudentSchema,
+  type BulkDeleteStudentsInput,
   type CreateStudentInput,
+  type MoveStudentsInput,
   type UpdateStudentInput,
 } from "./students.schema";
 import type { Student, StudentPhoto } from "./students.types";
@@ -58,6 +64,22 @@ export async function deleteStudent(groupId: string, studentId: string): Promise
   if (!deleted) throw new NotFoundError(NOT_FOUND_MESSAGE);
 }
 
+/**
+ * Hard-deletes a set of students, scoped to `groupId`, all or nothing. The
+ * repository re-validates group membership inside its own transaction.
+ */
+export async function bulkDeleteStudents(
+  groupId: string,
+  input: BulkDeleteStudentsInput,
+): Promise<void> {
+  const parsed = bulkDeleteStudentsSchema.parse(input);
+
+  const result = await bulkRemoveRow(groupId, parsed.studentIds);
+  if (!result.ok) {
+    throw new ValidationError("Algun dels alumnes seleccionats no pertany a aquest grup.");
+  }
+}
+
 export async function setStudentPromotes(
   groupId: string,
   studentId: string,
@@ -65,6 +87,36 @@ export async function setStudentPromotes(
 ): Promise<void> {
   const updated = await setPromotesRow(groupId, studentId, promotes);
   if (!updated) throw new NotFoundError(NOT_FOUND_MESSAGE);
+}
+
+/**
+ * Moves students from `originGroupId` to another group, admin-only, all or
+ * nothing. Rejects a destination equal to the origin before touching the
+ * database; the repository re-validates origin membership and destination
+ * existence inside its transaction.
+ */
+export async function moveStudentsToGroup(
+  originGroupId: string,
+  input: MoveStudentsInput,
+): Promise<void> {
+  const parsed = moveStudentsSchema.parse(input);
+
+  if (parsed.destinationGroupId === originGroupId) {
+    throw new ValidationError("El grup de destinació ha de ser diferent del grup d'origen.");
+  }
+
+  const result = await moveStudentsRow(
+    originGroupId,
+    parsed.studentIds,
+    parsed.destinationGroupId,
+  );
+
+  if (!result.ok) {
+    if (result.reason === "students-not-in-origin") {
+      throw new ValidationError("Algun dels alumnes seleccionats no pertany a aquest grup.");
+    }
+    throw new NotFoundError("No s'ha trobat el grup de destinació.");
+  }
 }
 
 /**

@@ -17,6 +17,11 @@ const groupFields = {
   code: z.string().trim().min(1, "El codi del grup és obligatori."),
   classroom: classroomField,
   tutorId: z.string().uuid("Cal seleccionar un tutor."),
+  studyId: z.string().uuid("Cal seleccionar un estudi."),
+  level: z
+    .number({ invalid_type_error: "El nivell ha de ser un nombre." })
+    .int("El nivell ha de ser un nombre enter.")
+    .min(1, "El nivell ha de ser com a mínim 1."),
 };
 
 export const createGroupSchema = z.object(groupFields);

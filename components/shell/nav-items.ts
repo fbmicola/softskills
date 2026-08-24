@@ -1,5 +1,12 @@
 import type { LucideIcon } from "lucide-react";
-import { GraduationCap, LayoutDashboard, Settings, Users, UsersRound } from "lucide-react";
+import {
+  BookOpen,
+  GraduationCap,
+  LayoutDashboard,
+  Settings,
+  Users,
+  UsersRound,
+} from "lucide-react";
 
 export interface NavItem {
   href: string;
@@ -11,6 +18,7 @@ const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Tauler", icon: LayoutDashboard },
   { href: "/admin/users", label: "Usuaris", icon: Users },
   { href: "/admin/groups", label: "Grups", icon: UsersRound },
+  { href: "/admin/studies", label: "Estudis", icon: BookOpen },
   { href: "/admin/competencies", label: "Capacitats", icon: GraduationCap },
 ];
 

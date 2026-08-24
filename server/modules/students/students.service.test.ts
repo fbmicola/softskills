@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NotFoundError, ValidationError } from "@/server/shared/errors";
 import * as repository from "./students.repository";
 import {
+  bulkDeleteStudents,
   createStudent,
   deleteStudent,
   getStudent,
+  moveStudentsToGroup,
   setStudentPhoto,
   setStudentPromotes,
   updateStudent,
@@ -153,5 +155,105 @@ describe("setStudentPromotes", () => {
   it("throws NotFound when the student is not in the group", async () => {
     vi.mocked(repository.setPromotes).mockResolvedValue(false);
     await expect(setStudentPromotes(GROUP_ID, "student-x", true)).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("moveStudentsToGroup", () => {
+  const ORIGIN_ID = "00000000-0000-0000-0000-000000000001";
+  const STUDENT_ID = "11111111-1111-1111-1111-111111111111";
+  const DESTINATION_ID = "22222222-2222-2222-2222-222222222222";
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it("rejects a destination equal to the origin without calling the repository", async () => {
+    await expect(
+      moveStudentsToGroup(ORIGIN_ID, {
+        studentIds: [STUDENT_ID],
+        destinationGroupId: ORIGIN_ID,
+      }),
+    ).rejects.toThrow(ValidationError);
+    expect(repository.moveStudents).not.toHaveBeenCalled();
+  });
+
+  it("delegates to the repository and resolves on success", async () => {
+    vi.mocked(repository.moveStudents).mockResolvedValue({ ok: true });
+
+    await moveStudentsToGroup(ORIGIN_ID, {
+      studentIds: [STUDENT_ID],
+      destinationGroupId: DESTINATION_ID,
+    });
+
+    expect(repository.moveStudents).toHaveBeenCalledWith(ORIGIN_ID, [STUDENT_ID], DESTINATION_ID);
+  });
+
+  it("throws ValidationError when a student does not belong to the origin group", async () => {
+    vi.mocked(repository.moveStudents).mockResolvedValue({
+      ok: false,
+      reason: "students-not-in-origin",
+    });
+
+    await expect(
+      moveStudentsToGroup(ORIGIN_ID, {
+        studentIds: [STUDENT_ID],
+        destinationGroupId: DESTINATION_ID,
+      }),
+    ).rejects.toThrow(ValidationError);
+  });
+
+  it("throws NotFoundError when the destination group does not exist", async () => {
+    vi.mocked(repository.moveStudents).mockResolvedValue({
+      ok: false,
+      reason: "destination-not-found",
+    });
+
+    await expect(
+      moveStudentsToGroup(ORIGIN_ID, {
+        studentIds: [STUDENT_ID],
+        destinationGroupId: DESTINATION_ID,
+      }),
+    ).rejects.toThrow(NotFoundError);
+  });
+
+  it("rejects an empty studentIds list", async () => {
+    await expect(
+      moveStudentsToGroup(ORIGIN_ID, { studentIds: [], destinationGroupId: DESTINATION_ID }),
+    ).rejects.toThrow();
+    expect(repository.moveStudents).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulkDeleteStudents", () => {
+  const GROUP_ID = "00000000-0000-0000-0000-000000000001";
+  const STUDENT_ID = "11111111-1111-1111-1111-111111111111";
+  const OTHER_STUDENT_ID = "22222222-2222-2222-2222-222222222222";
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it("delegates to the repository and resolves on success", async () => {
+    vi.mocked(repository.bulkRemove).mockResolvedValue({ ok: true });
+
+    await bulkDeleteStudents(GROUP_ID, { studentIds: [STUDENT_ID, OTHER_STUDENT_ID] });
+
+    expect(repository.bulkRemove).toHaveBeenCalledWith(GROUP_ID, [STUDENT_ID, OTHER_STUDENT_ID]);
+  });
+
+  it("throws ValidationError when a student does not belong to the group", async () => {
+    vi.mocked(repository.bulkRemove).mockResolvedValue({
+      ok: false,
+      reason: "students-not-in-group",
+    });
+
+    await expect(
+      bulkDeleteStudents(GROUP_ID, { studentIds: [STUDENT_ID] }),
+    ).rejects.toThrow(ValidationError);
+  });
+
+  it("rejects an empty studentIds list without calling the repository", async () => {
+    await expect(bulkDeleteStudents(GROUP_ID, { studentIds: [] })).rejects.toThrow();
+    expect(repository.bulkRemove).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,8 @@
 import argon2 from "argon2";
-import { isTutorOfAnyGroup } from "@/server/modules/groups/groups.repository";
+import { findTutorIds, isTutorOfAnyGroup } from "@/server/modules/groups/groups.repository";
 import { ConflictError } from "@/server/shared/errors";
 import {
+  bulkDelete as bulkDeleteRows,
   clearPasswordHash,
   createUser as createUserRow,
   deleteUser as deleteUserRow,
@@ -16,10 +17,12 @@ import {
 } from "./users.repository";
 import {
   bootstrapAdminSchema,
+  bulkDeleteUsersSchema,
   createUserSchema,
   setPasswordSchema,
   updateUserSchema,
   type BootstrapAdminInput,
+  type BulkDeleteUsersInput,
   type CreateUserInput,
   type SetPasswordInput,
   type UpdateUserInput,
@@ -139,4 +142,48 @@ export async function deleteUser(id: string): Promise<void> {
   }
 
   await deleteUserRow(id);
+}
+
+export type BulkDeleteSkipReason = "self" | "tutor";
+
+export interface BulkDeleteUsersResult {
+  deleted: number;
+  skipped: { userId: string; reason: BulkDeleteSkipReason }[];
+}
+
+/**
+ * Best-effort bulk delete: unlike a single delete (which rejects outright),
+ * a bulk request skips and reports the excluded users instead of aborting
+ * the whole batch. Checked in order per candidate: self-exclusion first (the
+ * acting admin can't delete their own account), then the same tutor check
+ * `deleteUser` uses — so an admin who is both included and a tutor is
+ * reported only once, under "self".
+ */
+export async function bulkDeleteUsers(
+  input: BulkDeleteUsersInput,
+  actingAdminId: string,
+): Promise<BulkDeleteUsersResult> {
+  const parsed = bulkDeleteUsersSchema.parse(input);
+
+  const skipped: { userId: string; reason: BulkDeleteSkipReason }[] = [];
+  const afterSelfCheck = parsed.userIds.filter((id) => {
+    if (id === actingAdminId) {
+      skipped.push({ userId: id, reason: "self" });
+      return false;
+    }
+    return true;
+  });
+
+  const tutorIds = await findTutorIds(afterSelfCheck);
+  const survivors = afterSelfCheck.filter((id) => {
+    if (tutorIds.has(id)) {
+      skipped.push({ userId: id, reason: "tutor" });
+      return false;
+    }
+    return true;
+  });
+
+  const deleted = await bulkDeleteRows(survivors);
+
+  return { deleted, skipped };
 }

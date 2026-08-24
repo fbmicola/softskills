@@ -4,6 +4,9 @@ export interface Group {
   code: string;
   classroom: string | null;
   tutorId: string;
+  studyId: string | null;
+  studyName: string | null;
+  level: number | null;
 }
 
 export interface GroupSummary {
@@ -14,6 +17,9 @@ export interface GroupSummary {
   tutorId: string;
   tutorName: string;
   observerCount: number;
+  studyId: string | null;
+  studyName: string | null;
+  level: number | null;
 }
 
 export interface ObserverSummary {

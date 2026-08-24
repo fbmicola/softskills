@@ -1,4 +1,5 @@
 import { listUsers } from "@/server/modules/users/users.service";
+import { getStudyById } from "@/server/modules/studies/studies.service";
 import { ConflictError } from "@/server/shared/errors";
 import {
   addObserver as addObserverRow,
@@ -77,16 +78,36 @@ async function assertNameAvailable(name: string, excludeGroupId?: string): Promi
   }
 }
 
+/**
+ * Looks up the selected study and checks the level is within its
+ * 1..num_courses range. Throws a Catalan `ConflictError` if the study
+ * doesn't exist, or a message stating the valid range if the level is out
+ * of bounds.
+ */
+async function assertLevelWithinStudyRange(studyId: string, level: number): Promise<void> {
+  const study = await getStudyById(studyId);
+  if (!study) throw new ConflictError("No s'ha trobat l'estudi seleccionat.");
+
+  if (level < 1 || level > study.numCourses) {
+    throw new ConflictError(
+      `El nivell ha d'estar entre 1 i ${study.numCourses} per a l'estudi ${study.name}.`,
+    );
+  }
+}
+
 export async function createGroup(input: CreateGroupInput): Promise<Group> {
   const parsed = createGroupSchema.parse(input);
   await assertCodeAvailable(parsed.code);
   await assertNameAvailable(parsed.name);
+  await assertLevelWithinStudyRange(parsed.studyId, parsed.level);
 
   return createGroupRow({
     name: parsed.name,
     code: parsed.code,
     classroom: parsed.classroom,
     tutorId: parsed.tutorId,
+    studyId: parsed.studyId,
+    level: parsed.level,
   });
 }
 
@@ -94,12 +115,15 @@ export async function updateGroup(groupId: string, input: UpdateGroupInput): Pro
   const parsed = updateGroupSchema.parse(input);
   await assertCodeAvailable(parsed.code, groupId);
   await assertNameAvailable(parsed.name, groupId);
+  await assertLevelWithinStudyRange(parsed.studyId, parsed.level);
 
   const group = await updateGroupRow(groupId, {
     name: parsed.name,
     code: parsed.code,
     classroom: parsed.classroom,
     tutorId: parsed.tutorId,
+    studyId: parsed.studyId,
+    level: parsed.level,
   });
 
   // The tutor cannot also be recorded as an observer of this group.

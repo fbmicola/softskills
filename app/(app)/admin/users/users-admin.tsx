@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { EditDialog } from "@/components/edit-dialog";
@@ -11,7 +11,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { extractApiErrorMessage } from "@/lib/api-error";
+import type { ImportMode, ImportSummary, SkipReason } from "@/server/modules/user-import/user-import.types";
+import type {
+  BulkDeleteSkipReason,
+  BulkDeleteUsersResult,
+} from "@/server/modules/users/users.service";
 import type { LoginMethod, User } from "@/server/modules/users/users.types";
+
+const SKIP_REASON_LABEL: Record<SkipReason, string> = {
+  "missing-name": "falta nom o cognoms",
+  "invalid-email": "correu mal format",
+  "missing-password": "falta contrasenya",
+  "password-too-short": "contrasenya massa curta",
+  "duplicate-in-file": "duplicat dins el fitxer",
+  "duplicate-in-db": "ja existeix un usuari amb aquest correu",
+};
+
+const BULK_DELETE_SKIP_REASON_LABEL: Record<BulkDeleteSkipReason, string> = {
+  self: "no et pots esborrar a tu mateix",
+  tutor: "és tutor d'un grup",
+};
 
 interface UsersAdminProps {
   users: User[];
@@ -63,6 +82,19 @@ export function UsersAdmin({ users }: UsersAdminProps) {
   const [deleting, setDeleting] = useState<User | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletePending, setDeletePending] = useState(false);
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importMode, setImportMode] = useState<ImportMode>("google");
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [importPending, setImportPending] = useState(false);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
+  const [bulkDeletePending, setBulkDeletePending] = useState(false);
+  const [bulkDeleteResult, setBulkDeleteResult] = useState<BulkDeleteUsersResult | null>(null);
 
   function openCreate() {
     setEditing(null);
@@ -142,6 +174,71 @@ export function UsersAdmin({ users }: UsersAdminProps) {
     router.refresh();
   }
 
+  function openImport() {
+    setImportFile(null);
+    setImportMode("google");
+    setImportError(null);
+    setImportSummary(null);
+    setImportOpen(true);
+  }
+
+  async function handleImport(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!importFile) return;
+
+    setImportPending(true);
+    setImportError(null);
+    setImportSummary(null);
+
+    const formData = new FormData();
+    formData.append("file", importFile);
+    formData.append("mode", importMode);
+
+    const response = await fetch("/api/admin/users/import", {
+      method: "POST",
+      body: formData,
+    });
+
+    setImportPending(false);
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      setImportError(extractApiErrorMessage(data, "No s'ha pogut importar el fitxer."));
+      return;
+    }
+
+    const summary: ImportSummary = await response.json();
+    setImportSummary(summary);
+    setImportFile(null);
+    router.refresh();
+  }
+
+  async function confirmBulkDelete() {
+    if (selectedIds.size === 0) return;
+    setBulkDeletePending(true);
+    setBulkDeleteError(null);
+
+    const response = await fetch("/api/admin/users/bulk-delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userIds: [...selectedIds] }),
+    });
+
+    setBulkDeletePending(false);
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      setBulkDeleteError(extractApiErrorMessage(data, "No s'ha pogut esborrar els usuaris."));
+      return;
+    }
+
+    const result: BulkDeleteUsersResult = await response.json();
+    setBulkDeleteResult(result);
+    setBulkDeleteConfirmOpen(false);
+    setSelectedIds(new Set());
+    router.refresh();
+  }
+
   const columns: DataTableColumn<User>[] = [
     {
       key: "name",
@@ -175,17 +272,62 @@ export function UsersAdmin({ users }: UsersAdminProps) {
 
   return (
     <>
+      {selectedIds.size > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-radius-lg border border-border p-3">
+          <span className="text-sm">
+            Amb els usuaris seleccionats… ({selectedIds.size})
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+            onClick={() => {
+              setBulkDeleteError(null);
+              setBulkDeleteConfirmOpen(true);
+            }}
+          >
+            <Trash2 className="size-4" />
+            Esborrar
+          </Button>
+        </div>
+      )}
+
+      {bulkDeleteResult && (
+        <div className="mb-4 rounded-radius-lg border border-success bg-success/10 p-4 text-sm">
+          <p className="text-base font-medium text-success">
+            S&apos;han esborrat {bulkDeleteResult.deleted} usuaris.
+          </p>
+          {bulkDeleteResult.skipped.length > 0 && (
+            <ul className="mt-2 list-inside list-disc text-foreground">
+              {bulkDeleteResult.skipped.map((s) => (
+                <li key={s.userId}>
+                  {users.find((u) => u.id === s.userId)?.email ?? s.userId}:{" "}
+                  {BULK_DELETE_SKIP_REASON_LABEL[s.reason]}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       <DataTable
         rows={users}
         columns={columns}
         rowKey={(u) => u.id}
         searchPlaceholder="Cerca usuaris…"
         emptyMessage="No hi ha usuaris."
+        selection={{ selectedKeys: selectedIds, onSelectedKeysChange: setSelectedIds }}
         toolbar={
-          <Button onClick={openCreate}>
-            <Plus className="size-4" />
-            Nou usuari
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={openImport}>
+              <Upload className="size-4" />
+              Importa des d&apos;ieduca
+            </Button>
+            <Button onClick={openCreate}>
+              <Plus className="size-4" />
+              Nou usuari
+            </Button>
+          </div>
         }
         renderActions={(u) => (
           <div className="flex justify-end gap-1">
@@ -313,6 +455,102 @@ export function UsersAdmin({ users }: UsersAdminProps) {
         pending={deletePending}
         onConfirm={confirmDelete}
       />
+
+      <ConfirmDialog
+        open={bulkDeleteConfirmOpen}
+        onOpenChange={(open) => {
+          if (!bulkDeletePending) {
+            setBulkDeleteConfirmOpen(open);
+            if (!open) setBulkDeleteError(null);
+          }
+        }}
+        title="Esborrar els usuaris seleccionats"
+        description={`S'esborraran ${selectedIds.size} usuaris. Els tutors d'un grup i el teu propi compte queden exclosos i no s'esborraran.`}
+        confirmLabel={bulkDeletePending ? "Esborrant…" : "Esborrar"}
+        error={bulkDeleteError}
+        pending={bulkDeletePending}
+        onConfirm={confirmBulkDelete}
+      />
+
+      <EditDialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          if (!importPending) setImportOpen(open);
+        }}
+        title="Importa des d'ieduca"
+        description="Puja el CSV d'usuaris que exporta ieduca (o el mateix fitxer filtrat des de Google Sheets)."
+      >
+        <form onSubmit={handleImport} className="flex flex-col gap-4">
+          <label className="flex flex-col gap-1 text-sm">
+            Fitxer CSV
+            <Input
+              type="file"
+              accept=".csv"
+              onChange={(e) => {
+                setImportFile(e.target.files?.[0] ?? null);
+                setImportError(null);
+                setImportSummary(null);
+              }}
+              required
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-sm">
+            Mode d&apos;importació
+            <select
+              value={importMode}
+              onChange={(e) => setImportMode(e.target.value as ImportMode)}
+              className="h-control-md rounded-radius border border-border bg-surface px-3 text-sm"
+            >
+              <option value="google">Importa com a usuaris de Google</option>
+              <option value="local">Importa com a usuaris locals</option>
+            </select>
+          </label>
+
+          {importPending && (
+            <p className="text-sm text-muted-foreground">
+              Important… això pot trigar una estona amb fitxers grans, no tanquis aquesta finestra.
+            </p>
+          )}
+
+          {importError && <p className="text-sm text-destructive">{importError}</p>}
+          {importSummary && (
+            <div className="rounded-radius-lg border border-success bg-success/10 p-4 text-sm">
+              <p className="text-base font-medium text-success">
+                Importació completada: {importSummary.created} usuaris creats.
+              </p>
+              {importSummary.skipped.length > 0 && (
+                <ul className="mt-2 list-inside list-disc text-foreground">
+                  {importSummary.skipped.map((s) => (
+                    <li key={s.reason}>
+                      {s.count} omesos: {SKIP_REASON_LABEL[s.reason]}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {importSummary.encodingWarning && (
+                <p className="mt-2 font-medium text-destructive">
+                  Avís: sembla que el fitxer conté text amb problemes de codificació.
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={importPending}
+              onClick={() => setImportOpen(false)}
+            >
+              Tancar
+            </Button>
+            <Button type="submit" disabled={importPending || !importFile}>
+              {importPending ? "Important…" : "Importa"}
+            </Button>
+          </div>
+        </form>
+      </EditDialog>
     </>
   );
 }

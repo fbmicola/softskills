@@ -71,3 +71,11 @@ export const setPasswordSchema = z.object({
 });
 
 export type SetPasswordInput = z.infer<typeof setPasswordSchema>;
+
+export const bulkDeleteUsersSchema = z.object({
+  userIds: z
+    .array(z.string().uuid())
+    .min(1, "Cal seleccionar almenys un usuari per esborrar."),
+});
+
+export type BulkDeleteUsersInput = z.infer<typeof bulkDeleteUsersSchema>;

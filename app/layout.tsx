@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Geist } from "next/font/google";
+import { SessionProvider } from "@/components/auth/session-provider";
 import { cn } from "@/lib/utils";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
@@ -17,7 +18,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ca" className={cn("font-sans", geist.variable)} suppressHydrationWarning>
-      <body>{children}</body>
+      <body>
+        <SessionProvider>{children}</SessionProvider>
+      </body>
     </html>
   );
 }
