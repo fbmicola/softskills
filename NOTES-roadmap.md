@@ -3,15 +3,6 @@
 Living list of things decided but not yet built. Turn each into an OpenSpec
 change (`/opsx:new`) when its turn comes.
 
-## Small / medium changes (pending)
-
-- **Teacher landing dashboard** (next): the admin landing dashboard is shipped;
-  build the teacher branch of `app/(app)/page.tsx` — a visual overview of only
-  the signed-in teacher's own groups (KPIs, per-group cards with weight/eval
-  status + average, final-score histogram, actionable pending list, read-only
-  observer section). Extends the `dashboard` capability. (Update-on-reimport was
-  dropped — not doing it.)
-
 ## Decided pivot — promotion is manual, not an academic-year rollover
 
 Automatic year rollover was dropped: promotion redistributes students across
