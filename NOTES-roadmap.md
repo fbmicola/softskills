@@ -17,6 +17,14 @@ served instead by the "full backup ZIP" below.
 _(Nothing pending here — the manual-promotion pivot's changes are all shipped.
 The only open item is the optional student-import update-on-reimport above.)_
 
+## Pending
+
+### Content-Security-Policy (CSP)
+Explicitly deferred from the 2026-09-11 security hardening change. App Router
+nonce-based CSP requires per-request nonce generation and threading it through
+every `<script>` and `<style>` tag — a bigger, separate change. Should be the
+next security iteration once the rest of the hardening is live and stable.
+
 ## Done (shipped)
 
 Auth (local + Google allow-list, roles), UI foundation + tokens, app shell,
@@ -57,7 +65,10 @@ nothing persisted), and the **per-tutor feedback template** (each tutor edits th
 salutation/intro/closing prose from settings — stored on `user_preferences`,
 `{nom}`/`{grup}` placeholders, fixed scores/final/footer blocks intact, group
 tutor's template applied regardless of sender; also formalized the
-`user-preferences` capability spec).
+`user-preferences` capability spec), and the **security hardening** (per-IP
+brute-force rate limit on credential login — 5 attempts / 15-min window,
+in-memory Map, Catalan lockout message — plus baseline HTTP hardening headers
+on every response via `next.config.mjs`; CSP explicitly deferred).
 
 ## Environment note (not a change)
 

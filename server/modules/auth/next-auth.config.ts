@@ -5,6 +5,10 @@ import { getIdleTimeoutMinutes } from "@/server/modules/settings/settings.servic
 import { isSessionIdle } from "./auth.idle";
 import { localCredentialsSchema } from "./auth.schema";
 import { authorizeGoogleSignIn, verifyLocalCredentials } from "./auth.service";
+import { getClientIp } from "./client-ip";
+import { isLockedOut, recordFailure, recordSuccess } from "./login-rate-limit";
+
+const LOCKOUT_MESSAGE = "Has superat el nombre màxim d'intents. Torna-ho a provar d'aquí 15 minuts.";
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -14,13 +18,20 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
+        const ip = getClientIp(req.headers);
+        if (isLockedOut(ip)) throw new Error(LOCKOUT_MESSAGE);
+
         const parsed = localCredentialsSchema.safeParse(credentials);
         if (!parsed.success) return null;
 
         const user = await verifyLocalCredentials(parsed.data.email, parsed.data.password);
-        if (!user) return null;
+        if (!user) {
+          recordFailure(ip);
+          return null;
+        }
 
+        recordSuccess(ip);
         return { id: user.id, email: user.email, isAdmin: user.isAdmin };
       },
     }),
